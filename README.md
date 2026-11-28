@@ -44,23 +44,47 @@ GODOT_BIN=/path/to/godot ./scripts/assemble.sh
 ```
 
 产物在 `dist/`，每次运行会先清空 `.work/` 与 `dist/`，因此可重复执行。
-除 exe/pck 内嵌时间戳外，相同输入（相同 ref）产出相同文件。
+
+脚本结束时会写出 `dist/manifest.lock.json`（可用 `-LockOut` / `LOCK_OUT` 改路径），
+记录本次组装中 core 与每个插件**实际解析到的 commit SHA**。相同 manifest + 相同 ref
+⇒ 逐字节相同的 lock；exe / pck 内嵌时间戳，二进制本身不承诺逐字节可复现。
 
 ## manifest.json
 
 ```json
 {
-  "core":   { "repo": "...", "ref": "main", "subdir": "." },
+  "core":   { "repo": "...", "ref": "core-v2.0.0", "subdir": "." },
   "plugins": [
-    { "id": "...", "repo": "...", "ref": "main", "subdir": "plugins/<id>", "enabled": true }
+    { "id": "...", "repo": "...", "ref": "v1.0.0", "subdir": ".", "enabled": true }
   ]
 }
 ```
 
 - `ref` 可以是分支、tag 或 commit；
+- **`core.ref` 发布时必须指向当期 core tag**（如 `core-v2.0.0`）。指向 `main` 这类分支会让
+  「同一份 manifest」随时间产出不同交付物；只有开发期排查才临时这么做，并在发布前改回 tag。
 - `enabled: false` 的条目会被跳过并打印提示；
 - 插件条目指向各自独立仓库 + tag（`subdir: "."` 表示仓库根目录即插件目录）；
 - `core` 指向内核仓库，只包含 `core/`、`src/` 与文档，不再携带插件源码。
+
+### 交付追溯：`manifest.lock.json`
+
+组装结束写出的 `dist/manifest.lock.json` 是**交付追溯凭据**，回答「这个 exe 配的是哪些版本」：
+
+```json
+{
+  "schema_version": 1,
+  "entries": [
+    { "id": "core", "repo": "https://...", "ref": "core-v2.0.0", "sha": "<40 位 commit>" },
+    { "id": "control_panel_base", "repo": "https://...", "ref": "v1.0.0", "sha": "<40 位 commit>" }
+  ]
+}
+```
+
+- core 条目固定排首位，其余按 manifest 中 `enabled` 插件的顺序；
+- `sha` 是完整 40 位 commit，可用 `git cat-file -p <sha>` 在内核 / 插件仓库里定位源码；
+- 内容幂等：同一 manifest + 同一 ref，两次运行产出逐字节相同的 lock（键顺序与缩进固定）；
+- 发布 artifact 会包含该文件（见 CI 一节），用户报障时可据此核对插件版本。
 
 ## CI
 
