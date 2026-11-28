@@ -150,9 +150,11 @@ Copy-Item <dist>\templates\plugin\.gitignore -Force .
 1. **交付结构**：`dist/mods` 的插件数量与 `manifest.json` 中 `enabled` 条目**严格相等**
    （多一个 / 少一个都失败）；目录不得含 `.git` / `.godot`；`manifest.lock.json` 必须存在。
 2. **组装后冒烟**：release 模板是 GUI 子系统、stdout 不可捕获，因此用同一份 core 检出做
-   debug 导出并借 `*.console.exe` 取真实启动日志；逐个断言 `插件已加载并启用: <id>`、
-   无 `SCRIPT ERROR`，且 `ERROR` 行必须全部命中已知基线（当前为 issue #18 的部署态资源
-   导入问题 + 无头模式 `Window spawned at invalid position` 伪错误），**基线之外一律失败**。
+   debug 导出并借 `*.console.exe` 取真实启动日志；逐个断言 `插件已加载并启用: <id>`、无 `SCRIPT ERROR`，
+   且 **任何 `ERROR` 行都失败**。唯一例外是无头模式伪错误 `Window N spawned at invalid position`
+   （无真实屏幕所致，窗口运行无此问题，内核 AGENTS.md 已登记），脚本单独计数并在日志里注明。
+   issue #18（部署态 `.import` 资源不可解析）在 main-vision / streaming-arena `v1.1.0` 改为运行时
+   读文件后修复，原先 37 条资源基线已全部删除，**不再有任何资源类豁免**。
 
 3. **铁律禁令**：另有 `.github/workflows/plugin-bans.yml`（`pull_request` / `push main` / 手动触发），
    组装 `dist/mods` 后对全部插件全量跑三条铁律 grep（内核仓库的 `ci.yml` 只扫 `plugins/`，
