@@ -49,6 +49,33 @@ GODOT_BIN=/path/to/godot ./scripts/assemble.sh
 记录本次组装中 core 与每个插件**实际解析到的 commit SHA**。相同 manifest + 相同 ref
 ⇒ 逐字节相同的 lock；exe / pck 内嵌时间戳，二进制本身不承诺逐字节可复现。
 
+## 开发引导（把插件检出到内核仓库的 plugins/）
+
+`assemble` 产出的是「交付形态」（`mods/`），而内核仓库的编辑器只认 `plugins/`。开发时用引导脚本
+按 manifest 把各插件仓库检出 / 更新到 `<core 仓库>/plugins/<id>`：
+
+```powershell
+.\scripts\bootstrap-dev.ps1 -CoreRoot D:\Projects\Arknights-Theurgy-Cup-Like-Streaming-Assistant
+.\scripts\bootstrap-dev.ps1 -CoreRoot ... -Update    # 快进更新，脏工作区自动跳过
+.\scripts\bootstrap-dev.ps1 -CoreRoot ... -DryRun    # 只打印计划，不写盘
+```
+
+```bash
+bash ./scripts/bootstrap-dev.sh --core /path/to/core [--update] [--dry-run]
+```
+
+- 只写 `<core>/plugins/`，不碰 `dist/`，也不改动任何插件仓库内容；脚本会检查 `plugins/` 是否被
+  `.gitignore` 忽略，未忽略时给出警告（避免检出内容被误提交）。
+- 目录状态：`新增` / `已存在` / `已是最新` / `更新`（仅 `--ff-only`）/ `跳过（工作区有改动）` /
+  `跳过（远端不符）` / `跳过（游离 HEAD）` / `跳过（未启用）` / `失败`；任一失败退出码为 1。
+- `core` 自身不引导（它就是 `-CoreRoot`）。
+
+## 行尾策略
+
+`.gitattributes` 规定仓库内统一 LF、脚本检出口按平台默认（`*.sh` → `eol=lf`，`*.ps1` → `eol=crlf`）。
+`assemble.sh` 仍保留 CR 归一化防御（Windows 上手工改过的脚本可能带 `\r`），即使行尾策略被绕过，
+repo / ref 也不会被 `\r` 污染。
+
 ## manifest.json
 
 ```json
