@@ -1,3 +1,4 @@
 .work/
 dist/
+backups/
 *.tmp
