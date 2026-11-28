@@ -89,4 +89,13 @@ GODOT_BIN=/path/to/godot ./scripts/assemble.sh
 ## CI
 
 `.github/workflows/release.yml` 在 Windows runner 上安装 Godot 4.5.1 mono 与导出模板，
-运行 `assemble.ps1` 并上传 `dist/` artifact。手动触发或推送 `v*` tag 时运行。
+运行 `assemble.ps1` 后依次校验，最后上传 `dist/` artifact（含 `manifest.lock.json`）：
+
+1. **交付结构**：`dist/mods` 的插件数量与 `manifest.json` 中 `enabled` 条目**严格相等**
+   （多一个 / 少一个都失败）；目录不得含 `.git` / `.godot`；`manifest.lock.json` 必须存在。
+2. **组装后冒烟**：release 模板是 GUI 子系统、stdout 不可捕获，因此用同一份 core 检出做
+   debug 导出并借 `*.console.exe` 取真实启动日志；逐个断言 `插件已加载并启用: <id>`、
+   无 `SCRIPT ERROR`，且 `ERROR` 行必须全部命中已知基线（当前为 issue #18 的部署态资源
+   导入问题 + 无头模式 `Window spawned at invalid position` 伪错误），**基线之外一律失败**。
+
+手动触发或推送 `v*` tag 时运行。

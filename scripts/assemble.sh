@@ -41,6 +41,8 @@ copy_plugin() {
     mkdir -p "$dest"
     cp -R "$src/." "$dest/"
     find "$dest" -type d -name .godot -prune -exec rm -rf {} +
+    # 交付目录只保留运行所需内容：仓库元数据不进 mods/（见 issue #17）。
+    rm -rf "$dest/.git"
 }
 
 echo "清理输出与工作目录 ..."
