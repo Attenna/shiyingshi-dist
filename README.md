@@ -98,4 +98,8 @@ GODOT_BIN=/path/to/godot ./scripts/assemble.sh
    无 `SCRIPT ERROR`，且 `ERROR` 行必须全部命中已知基线（当前为 issue #18 的部署态资源
    导入问题 + 无头模式 `Window spawned at invalid position` 伪错误），**基线之外一律失败**。
 
-手动触发或推送 `v*` tag 时运行。
+3. **铁律禁令**：另有 `.github/workflows/plugin-bans.yml`（`pull_request` / `push main` / 手动触发），
+   组装 `dist/mods` 后对全部插件全量跑三条铁律 grep（内核仓库的 `ci.yml` 只扫 `plugins/`，
+   多仓库拆分后已失去覆盖），命中即失败；插件数量与 manifest 不一致同样失败，避免空跑。
+
+`release.yml` 手动触发或推送 `v*` tag 时运行。
