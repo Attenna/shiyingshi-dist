@@ -23,7 +23,7 @@
         {
             "id": "main_vision",
             "repo": "https://github.com/Attenna/shiyingshi-plugin-main-vision.git",
-            "ref": "v1.0.0",
+            "ref": "v1.1.0",
             "subdir": ".",
             "enabled": true
         },
@@ -37,7 +37,7 @@
         {
             "id": "streaming_arena",
             "repo": "https://github.com/Attenna/shiyingshi-plugin-streaming-arena.git",
-            "ref": "v1.0.0",
+            "ref": "v1.1.0",
             "subdir": ".",
             "enabled": true
         },
