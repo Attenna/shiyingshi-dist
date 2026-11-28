@@ -122,8 +122,11 @@ function Copy-Plugin {
     }
     New-Item -ItemType Directory -Force -Path (Split-Path $Dest -Parent) | Out-Null
     Copy-Item -LiteralPath $Source -Destination $Dest -Recurse -Force
+    # 交付目录只保留运行所需内容：剔除 Godot 导入缓存与仓库元数据
+    # （.git 实测可占 mods 体积 40% 以上，且会泄露历史，见 issue #17）。
     Get-ChildItem -LiteralPath $Dest -Recurse -Directory -Force -Filter '.godot' -ErrorAction SilentlyContinue |
         Remove-Item -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $Dest '.git') -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "清理输出与工作目录 ..."

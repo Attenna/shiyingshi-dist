@@ -35,17 +35,110 @@ jobs:
           $godot = (Get-ChildItem tools -Recurse -Filter "*console.exe" | Select-Object -First 1).FullName
           ./scripts/assemble.ps1 -Godot $godot
 
-      - name: 验证交付结构
+      - name: 验证交付结构（数量与 manifest 严格相等）
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           if (-not (Test-Path "dist/演播室2.exe")) { throw "缺少 exe" }
           if (-not (Test-Path "dist/演播室2.pck")) { throw "缺少 pck" }
-          $mods = Get-ChildItem dist/mods -Directory
-          if ($mods.Count -lt 4) { throw "插件数量不足: $($mods.Count)" }
-          Write-Host "插件: $($mods.Name -join ', ')"
+          if (-not (Test-Path "dist/manifest.lock.json")) { throw "缺少 manifest.lock.json（交付追溯凭据）" }
+
+          # 期望 = manifest 中 enabled 的插件（无 enabled 字段视为启用，与 assemble.ps1 一致）
+          $manifest = Get-Content manifest.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $expected = @($manifest.plugins | Where-Object {
+              -not ($_.PSObject.Properties.Name -contains 'enabled') -or $_.enabled
+          } | ForEach-Object { [string]$_.id })
+          if ($expected.Count -eq 0) { throw "manifest 中没有 enabled 插件" }
+
+          $actual = @(Get-ChildItem dist/mods -Directory | Select-Object -ExpandProperty Name)
+          $missing = @($expected | Where-Object { $actual -notcontains $_ })
+          $extra   = @($actual | Where-Object { $expected -notcontains $_ })
+          Write-Host "manifest 期望: $($expected -join ', ')"
+          Write-Host "dist/mods 实际: $($actual -join ', ')"
+          if ($missing.Count -gt 0) { throw "缺少插件目录: $($missing -join ', ')" }
+          if ($extra.Count -gt 0) { throw "多出插件目录（manifest 未启用 / 未声明）: $($extra -join ', ')" }
+          Write-Host "插件数量校验通过：$($expected.Count) 个"
+
+          # 交付目录不得携带仓库元数据 / 导入缓存（见 issue #17）
+          $junk = @(Get-ChildItem dist/mods -Recurse -Directory -Force | Where-Object { $_.Name -in @('.git', '.godot') })
+          if ($junk.Count -gt 0) {
+              throw "交付目录含仓库元数据 / 导入缓存: $($junk.FullName -join ', ')"
+          }
+          Write-Host "交付目录洁净：无 .git / .godot"
+
+          # 打印 lock，便于在日志里直接核对交付版本
+          Write-Host "--- manifest.lock.json ---"
+          Get-Content dist/manifest.lock.json -Raw -Encoding UTF8 | Write-Host
+
+      - name: 组装后冒烟（逐个插件断言加载）
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $godot = (Get-ChildItem tools -Recurse -Filter "*console.exe" | Select-Object -First 1).FullName
+          if (-not (Test-Path ".work/core/project.godot")) { throw "缺少 .work/core（assemble.ps1 未成功检出 core）" }
+
+          # release 模板是 GUI 子系统，stdout 不可捕获；用同一份 core 检出做 debug 导出，
+          # 借助 console wrapper 拿到真实启动日志。插件目录直接复用组装产物 dist/mods
+          # （放在 exe 同级，走的就是部署态加载路径）。
+          $smoke = Join-Path $env:RUNNER_TEMP "smoke"
+          Remove-Item $smoke -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $smoke | Out-Null
+          & $godot --headless --path .work/core --export-debug "Windows Desktop" "$smoke\演播室2.exe" 2>&1 | Out-Null
+          if (-not (Test-Path "$smoke\演播室2.exe")) { throw "debug 导出未产出 exe" }
+          if (-not (Test-Path "$smoke\演播室2.console.exe")) { throw "debug 导出未产出 console wrapper" }
+          Copy-Item dist/mods (Join-Path $smoke "mods") -Recurse -Force
+
+          $logPath = Join-Path $env:RUNNER_TEMP "smoke.log"
+          Remove-Item $logPath -ErrorAction SilentlyContinue
+          $wrapper = Join-Path $smoke "演播室2.console.exe"
+          cmd /c "`"$wrapper`" --headless --quit-after 300 > `"$logPath`" 2>&1"
+          if (-not (Test-Path $logPath)) { throw "冒烟未产生日志" }
+          $log = Get-Content $logPath -Raw -Encoding UTF8
+          Write-Host $log
+          if ([string]::IsNullOrWhiteSpace($log)) { throw "冒烟日志为空（console wrapper 未生效？）" }
+          if ($log -match 'SCRIPT ERROR') { throw "冒烟日志出现 SCRIPT ERROR" }
+
+          $manifest = Get-Content manifest.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $expected = @($manifest.plugins | Where-Object {
+              -not ($_.PSObject.Properties.Name -contains 'enabled') -or $_.enabled
+          } | ForEach-Object { [string]$_.id })
+          $fail = @()
+          foreach ($id in $expected) {
+              if ($log -notmatch [regex]::Escape("插件已加载并启用: $id")) { $fail += $id }
+          }
+          if ($fail.Count -gt 0) { throw "以下插件未在冒烟中加载: $($fail -join ', ')" }
+          Write-Host "插件加载断言通过：$($expected.Count) 个"
+
+          # 已知资源错误基线（issue #18）：部署态 .import 资源指向 res://.godot/imported/，
+          # 插件仓库侧改用运行时读文件或随包 .res 后才能清空本清单。基线之外的 ERROR 一律失败。
+          # 另含无头模式伪错误：无真实屏幕导致 Window 落点非法（内核 AGENTS.md 已登记）。
+          $knownErrorPatterns = @(
+              '^ERROR: Unable to open file: res://\.godot/imported/',
+              '^ERROR: Failed loading resource: res://\.godot/imported/',
+              '^ERROR: Cannot open file ''res://\.godot/imported/',
+              '^ERROR: Failed loading resource: .*[\\/]mods[\\/].*[\\/]assets[\\/]',
+              '^ERROR: .*Parse Error: \[ext_resource\] referenced non-existent resource at: .*[\\/]mods[\\/]',
+              '^ERROR: Window \d+ spawned at invalid position:'
+          )
+          $unexpected = @()
+          $knownCount = 0
+          foreach ($line in ($log -split "`r?`n")) {
+              if ($line -notmatch '^ERROR: ') { continue }
+              $matched = $false
+              foreach ($pattern in $knownErrorPatterns) {
+                  if ($line -match $pattern) { $matched = $true; break }
+              }
+              if ($matched) { $knownCount++ } else { $unexpected += $line }
+          }
+          if ($unexpected.Count -gt 0) {
+              throw "出现已知基线之外的 ERROR（$($unexpected.Count) 条）：`n$($unexpected -join "`n")"
+          }
+          Write-Host "ERROR 基线：$knownCount 条均命中 issue #18（部署态资源导入）；基线外 0 条"
 
       - uses: actions/upload-artifact@v4
         with:
           name: shiyingshi-dist
+          # 含 exe / pck / mods/ / manifest.lock.json（交付追溯）
           path: dist/
           if-no-files-found: error
