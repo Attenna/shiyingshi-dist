@@ -1,0 +1,78 @@
+name: 插件冒烟
+
+# 模板来源：shiyingshi-dist/templates/plugin/.github/workflows/smoke.yml
+#
+# 复制后只需要改两处：
+#   1. 下面的 matrix.core_ref —— 右侧那个 tag 换成本插件支持的当期 core tag；
+#   2. 如果你改了插件目录内的 `plugin.json` id，本文件无需改动（id 自动读取）。
+# 其余步骤（检出 core、安装 Godot、注入插件、跑 _tests/*.tscn、无头冒烟断言）保持原样即可。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: core ${{ matrix.core_ref }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 左侧 main：提前发现内核未发布的改动把插件弄坏；右侧：本插件支持的 core tag
+        core_ref: [main, core-v2.0.0]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 检出 core
+        uses: actions/checkout@v4
+        with:
+          repository: Attenna/Arknights-Theurgy-Cup-Like-Streaming-Assistant
+          ref: ${{ matrix.core_ref }}
+          path: core
+
+      - name: 安装 Godot 4.5.1
+        run: |
+          curl -L -o godot.zip https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip
+          unzip -q godot.zip
+          chmod +x Godot_v4.5.1-stable_linux.x86_64
+
+      - name: 放入插件（git archive 天然不含 .git）
+        run: |
+          set -euo pipefail
+          id=$(python3 -c "import json;print(json.load(open('plugin.json'))['id'])")
+          echo "PLUGIN_ID=$id" >> "$GITHUB_ENV"
+          rm -rf "core/plugins/$id"
+          mkdir -p "core/plugins/$id"
+          git archive HEAD | tar -x -C "core/plugins/$id"
+          rm -rf "core/plugins/$id/.github"
+          ./Godot_v4.5.1-stable_linux.x86_64 --headless --path core --import || true
+
+      - name: 组件测试（_tests/*.tscn 全跑）
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          scenes=(core/plugins/"$PLUGIN_ID"/_tests/*.tscn)
+          if [ ${#scenes[@]} -eq 0 ]; then
+            echo "没有 _tests/*.tscn，跳过（建议至少保留一个占位测试）"
+            exit 0
+          fi
+          for scene in "${scenes[@]}"; do
+            echo "== $scene =="
+            ./Godot_v4.5.1-stable_linux.x86_64 --headless --path core "res://${scene#core/}"
+          done
+
+      - name: 无头冒烟（加载断言）
+        run: |
+          set -euo pipefail
+          out=$(./Godot_v4.5.1-stable_linux.x86_64 --headless --path core --quit-after 240 2>&1 || true)
+          echo "$out"
+          echo "$out" | grep -q "插件已加载并启用: $PLUGIN_ID"
+          if echo "$out" | grep -q "SCRIPT ERROR"; then
+            echo "存在 SCRIPT ERROR" >&2
+            exit 1
+          fi

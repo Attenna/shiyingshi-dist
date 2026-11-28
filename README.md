@@ -76,6 +76,35 @@ bash ./scripts/bootstrap-dev.sh --core /path/to/core [--update] [--dry-run]
 `assemble.sh` 仍保留 CR 归一化防御（Windows 上手工改过的脚本可能带 `\r`），即使行尾策略被绕过，
 repo / ref 也不会被 `\r` 污染。
 
+## 新增插件：从模板复制
+
+`templates/plugin/` 是一个能直接跑 CI 的插件仓库最小骨架（`smoke.yml` + `_tests` 占位测试 + `.gitignore`）：
+
+```powershell
+# 在新建的插件仓库根目录执行
+Copy-Item <dist>\templates\plugin\.github -Recurse -Force .
+Copy-Item <dist>\templates\plugin\_tests -Recurse -Force .
+Copy-Item <dist>\templates\plugin\.gitignore -Force .
+```
+
+复制后必须逐条过一遍 [`templates/plugin/README.md`](templates/plugin/README.md) 的「复制后必须改」清单，
+然后在本仓库 `manifest.json` 注册并跑一次 `assemble.ps1 -SkipExport` 确认插件出现在 `dist/mods/<id>/`。
+
+## 备份与还原
+
+`scripts/backup-repos.ps1` 把每个仓库打成**单个 git bundle**（含全部分支与 tag），用于冷备份 / 换机迁移：
+
+```powershell
+.\scripts\backup-repos.ps1                                 # 默认备份 D:\Projects 下的 8 个仓库到 backups/
+.\scripts\backup-repos.ps1 -Dest E:\backup -IncludeSelf    # 指定目录，并把 dist 仓库也备份进去
+```
+
+- 每个仓库产出 `backups/<仓库名>.bundle`，脚本会在**源仓库内**执行 `git bundle verify` 校验后才算成功；
+- bundle 只含**已提交**历史：工作区有未提交改动时状态列会显式标注「未备份」，不会静默丢改动；
+- `backups/` 已在 `.gitignore` 中，不会被误提交；体积参考：core 约 310 MB、`streaming_arena` 约 20 MB，其余 &lt;3 MB；
+- 还原：`git clone backups\<仓库名>.bundle <目标目录>`，再
+  `git -C <目标目录> remote set-url origin <仓库 URL>` 指回远端。
+
 ## manifest.json
 
 ```json
