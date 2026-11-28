@@ -1,0 +1,8 @@
+# 行尾策略（PR #16 评审决定：仓库内统一 LF，检出口按平台默认）
+#
+# 背景：本仓库在 Windows 上开发（core.autocrlf=true），而 CI 在 Linux runner 上直接 bash 执行 .sh。
+# 没有该文件时，Windows 上提交的 .sh 可能带 CRLF，Linux 里 `bash script.sh` 会因 `\r` 报错
+# （assemble.sh 的 mapfile 读出的 repo/ref 曾因此带上 \r，导致 git clone 报 URL 非法）。
+# 因此：*.sh 固定 LF；*.ps1 检出口保持 CRLF（Windows PowerShell 习惯），仓库内存 LF。
+*.sh   text eol=lf
+*.ps1  text eol=crlf

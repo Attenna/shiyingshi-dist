@@ -51,7 +51,7 @@ mkdir -p "$OUT" "$WORK"
 
 mapfile -t meta < <(python3 - "$MANIFEST" <<'PY'
 import json, sys
-m = json.load(open(sys.argv[1], encoding='utf-8'))
+m = json.load(open(sys.argv[1], encoding='utf-8-sig'))
 print(m['core']['repo'])
 print(m['core']['ref'])
 print(m['core'].get('subdir', '.'))
