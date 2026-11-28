@@ -1,0 +1,74 @@
+name: 插件铁律禁令
+
+# 背景（issue #12）：内核仓库 .github/workflows/ci.yml 的 grep 禁令只扫 plugins/，
+# 而 2026-11-16 多仓库拆分后内核仓库已不含任何插件源码（该目录永远为空）。
+# 于是「插件不引用插件」「服务只从访问层获取」对 6 个插件仓库没有任何强制力。
+# 本 workflow 改为对「组装产物」执行：先按 manifest 收集全部插件到 dist/mods/，再全量扫描。
+#
+# 若出现必须改插件仓库才能修的违例：在 dist 建跟进 issue 登记命中清单，本 workflow 保持失败；
+# 只有在已登记 issue 且短期内无法修复时才允许显式隔离（KNOWN_VIOLATIONS + 注释指向 issue），
+# 不得静默放宽规则强度。
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin-bans:
+    name: 铁律 grep 禁令（对组装产物 mods/）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 收集插件到 dist/mods（不导出 exe/pck）
+        # 用 bash 显式调用：assemble.sh 的可执行位已随本 PR 补为 100755，
+        # 但 Windows 上补的文件容易丢 exec 位，bash 调用可避免 exit 126。
+        run: SKIP_EXPORT=1 bash ./scripts/assemble.sh
+
+      - name: 校验插件数量（为 0 或与 manifest 不符即失败，防止禁令空过）
+        run: |
+          set -euo pipefail
+          expected=$(python3 -c "import json;m=json.load(open('manifest.json',encoding='utf-8'));print(sum(1 for p in m['plugins'] if p.get('enabled',True)))")
+          actual=$(find dist/mods -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+          echo "manifest enabled: $expected / dist/mods: $actual"
+          if [ "$expected" -eq 0 ]; then echo "::error::manifest 中没有 enabled 插件"; exit 1; fi
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::插件数量与 manifest 不一致（dist/mods=$actual, manifest=$expected）"
+            exit 1
+          fi
+          echo "插件数量一致：$actual 个"
+
+      - name: 三条铁律 grep（命中即失败）
+        run: |
+          set -euo pipefail
+          # 规则 -> 逐行 "名称@@正则"（用 @@ 分隔，避免规则里的 | 破坏切分）
+          cat > "$RUNNER_TEMP/bans.txt" <<'BANS'
+          铁律1 跨插件脚本加载（preload/load res://mods|plugins）@@(preload|load)[[:space:]]*\([[:space:]]*["']res://(mods|plugins)/
+          铁律1 跨插件相对路径节点访问 get_node("../")@@get_node(_or_null)?[[:space:]]*\([[:space:]]*["'][^"']*\.\./
+          铁律1 跨插件相对路径节点访问 $"../"@@\$"[^"]*\.\./
+          铁律2 硬编码内核路径 /root/Kernel@@/root/Kernel
+          BANS
+          fails=0
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            name="${line%%@@*}"
+            pattern="${line#*@@}"
+            hits=$(grep -rnE "$pattern" dist/mods --include='*.gd' --include='*.tscn' || true)
+            if [ -n "$hits" ]; then
+              echo "::error::$name 违例"
+              echo "$hits"
+              fails=$((fails + 1))
+            else
+              echo "通过：$name"
+            fi
+          done < "$RUNNER_TEMP/bans.txt"
+          if [ "$fails" -ne 0 ]; then
+            echo "共 $fails 条禁令命中。协作只走 EventBus / provides / DataService / mount_panel（见内核 AGENTS.md 三铁律）"
+            exit 1
+          fi
+          echo "四条禁令全部通过"
